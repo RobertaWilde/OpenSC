@@ -602,7 +602,7 @@ static struct piv_aid piv_aids[] = {
 
 #define CI_NO_EC384			    0x00000400U /* does not have EC 384 */
 #define CI_NO_EC			    0x00000800U /* No EC at all */
-#define CI_ENFORCES_EC_HASH_EQ_KEYSIZE	    0x00001000U /* Applet enforces hash size == EC field size for ECDSA. Windows issue */
+#define CI_ENFORCES_EC_HASH_EQ_KEYSIZE	    0x00001000U /* Applet enforces hash size == EC field size for ECDSA */
 
 /* PIV and PIV like cards are know to support these asymmetric algorithm identifiers used in alg_ids */
 #define AI_RSA_1024			    0x00000001U
@@ -4935,9 +4935,6 @@ piv_compute_signature(sc_card_t *card, const u8 *data, size_t datalen,
 {
 	piv_private_data_t *priv = PIV_DATA(card);
 	int r;
-	u8 *ecdata = NULL;
-	size_t ecdatalen = 0;
-	size_t ecpadlen = 0;
 	size_t nLen;
 	u8 rbuf[128]; /* For EC conversions  384 will fit */
 
@@ -4951,28 +4948,26 @@ piv_compute_signature(sc_card_t *card, const u8 *data, size_t datalen,
 	 */
 
 	if (priv->alg_id == 0x11 || priv->alg_id == 0x14) {
+		const u8 *ecdata = data;
+		size_t ecdatalen = datalen;
+		u8 ecbuf[128];
+
 		nLen = BYTES4BITS(priv->key_size);
 
-		/* One applet is known to enforce the hash size
-		 * must match the field_length in bytes. But Windows
-		 * may try ECDSA without a hash when offline
-		 * So we will pad input to hash size.
+		/* Some applets require the input to match the EC field size.
+		 * Callers on all platforms may send a shorter value (for
+		 * example Windows offline logon without a declared hash).
+		 * Left-padding does not change the integer being signed.
 		 */
-		if (priv->card_issues & CI_ENFORCES_EC_HASH_EQ_KEYSIZE &&
-				!strcmp(card->ctx->app_name, "cardmod") &&
-				(datalen < nLen)) {
-			ecpadlen = nLen - datalen;
-		} else {
-			ecpadlen = 0;
+		if ((priv->card_issues & CI_ENFORCES_EC_HASH_EQ_KEYSIZE) &&
+				datalen < nLen && nLen <= sizeof(ecbuf)) {
+			memset(ecbuf, 0, nLen - datalen);
+			memcpy(ecbuf + nLen - datalen, data, datalen);
+			ecdata = ecbuf;
+			ecdatalen = nLen;
+			sc_log(card->ctx, "padding short EC input from %zu to %zu bytes",
+					datalen, nLen);
 		}
-
-		ecdatalen = datalen + ecpadlen;
-		ecdata = calloc(ecdatalen, sizeof(u8));
-		if (ecdata == NULL) {
-			r = SC_ERROR_OUT_OF_MEMORY;
-			goto err;
-		}
-		memcpy(ecdata + ecpadlen, data, datalen);
 
 		if (outlen < 2 * nLen) {
 			sc_log(card->ctx, " output too small for EC signature %zu < %zu",
@@ -4982,6 +4977,14 @@ piv_compute_signature(sc_card_t *card, const u8 *data, size_t datalen,
 		}
 
 		r = piv_validate_general_authentication(card, ecdata, ecdatalen, rbuf, sizeof rbuf);
+		if ((r == SC_ERROR_INCORRECT_PARAMETERS || r == SC_ERROR_WRONG_LENGTH) &&
+				ecdata != data) {
+			/* Degrade gracefully if this applet rejects the padded
+			 * length; the original input may still be accepted. */
+			sc_log(card->ctx, "padded EC input rejected, retrying unpadded");
+			r = piv_validate_general_authentication(card, data, datalen,
+					rbuf, sizeof rbuf);
+		}
 		if (r < 0)
 			goto err;
 
@@ -5002,7 +5005,6 @@ piv_compute_signature(sc_card_t *card, const u8 *data, size_t datalen,
 	}
 
 err:
-	free(ecdata);
 	SC_FUNC_RETURN(card->ctx, SC_LOG_DEBUG_VERBOSE, r);
 }
 

@@ -1,0 +1,17 @@
+{
+  "root": "/home/dev/feedback/uid82210",
+  "B": "/home/dev/feedback/uid82210",
+  "sha": "24307fbb69ad7455582c3c88b0a2d8a77102f876",
+  "wslDistro": "Ubuntu-26.04",
+  "source": {
+    "owner": "OpenSC",
+    "repo": "OpenSC",
+    "sha": "24307fbb69ad7455582c3c88b0a2d8a77102f876"
+  },
+  "fork": {
+    "owner": "RobertaWilde",
+    "repo": "OpenSC",
+    "cloneUrl": "https://github.com/RobertaWilde/OpenSC.git"
+  },
+  "at": "2026-12-12T00:30:12.825Z"
+}
